@@ -25,7 +25,6 @@ import {
 
 const DEFAULT_PROXY_URL = "https://ai-api.mattedev.com/chat";
 const PROXY_URL = window.__CHAT_API_URL__ || DEFAULT_PROXY_URL;
-const FALLBACK_PROXY_URL = "https://ai-api.mattedev.com/fallback";
 const MIN_LOGIN_OVERLAY_MS = 0;
 const loginOverlayStartedAt = Date.now();
 let isSending = false;
@@ -616,14 +615,7 @@ async function sendMessage(message) {
       }
     };
 
-    let data;
-    try {
-      data = await requestServer(PROXY_URL);
-    } catch (primaryError) {
-      if (PROXY_URL === FALLBACK_PROXY_URL) throw primaryError;
-      console.warn("Server principale non disponibile, provo il fallback:", primaryError);
-      data = await requestServer(FALLBACK_PROXY_URL);
-    }
+    const data = await requestServer(PROXY_URL);
 
     const aiResponse = data.reply || "Errore AI";
 
