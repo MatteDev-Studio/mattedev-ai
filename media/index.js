@@ -558,19 +558,10 @@ function autoResize(el) {
 async function sendMessage(message) {
   if (!currentUser || !message.trim() || isSending) return;
 
-  // ── RATE LIMIT CHECK ──
-  const rl = RateLimiter.check();
-  if (!rl.ok) {
-    showRateError(rl.reason);
-    return;
-  }
-
   if (!activeChatId) {
     activeChatId = await createChat(message);
     if (!activeChatId) return;
   }
-
-  RateLimiter.commit();
 
   isSending = true;
   hideHero();
@@ -596,13 +587,18 @@ async function sendMessage(message) {
   await appendMessageToFirestore(activeChatId, "user", message);
 
   try {
+    const idToken = await currentUser.getIdToken();
+
     const requestServer = async (url) => {
       const controller = new AbortController();
       const timerId = setTimeout(() => controller.abort(), 20000);
       try {
         const response = await fetch(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${idToken}`
+          },
           signal: controller.signal,
           body: requestBody
         });
@@ -647,6 +643,7 @@ async function sendMessage(message) {
 
     let msg = "Errore di connessione.";
     if (err.name === "AbortError")                     msg = "Il server ha impiegato troppo tempo.";
+    else if (err.status === 429)                        msg = err.message || "Limite di messaggi raggiunto. Riprova più tardi.";
     else if (err.message.includes("Gemini API error")) msg = "Errore dalle API di Google.";
     else if (err.status)                                msg = `Il server ha rifiutato la richiesta (HTTP ${err.status}).`;
 
