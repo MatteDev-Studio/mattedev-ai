@@ -48,6 +48,8 @@ let currentUser            = null;
 let activeChatId           = null;
 let activeChatHistory      = [];
 let chatCreationTimestamps = [];
+let currentUserPfpUrl      = null;
+let currentUsername        = "Utente";
 
 let currentSettings = { aiStyle: "normal", aiTone: "balanced", memoryNote: "" };
 
@@ -164,11 +166,21 @@ function showRateError(msg) {
 // ── Availability check ──
 async function redirectByAvailability() {
   try {
-    const snap = await get(ref(database, "auth/disabled"));
-    window.location.replace(snap.val() === true ? "/pages/disabled.html" : "/pages/login.html");
-  } catch {
-    window.location.replace("/pages/login.html");
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Timeout checking availability")), 800)
+    );
+    const snap = await Promise.race([
+      get(ref(database, "auth/disabled")),
+      timeoutPromise
+    ]);
+    if (snap && snap.val() === true) {
+      window.location.replace("/pages/disabled.html");
+      return;
+    }
+  } catch (err) {
+    console.warn("Disponibilità non verificabile, fallback a login:", err?.message || err);
   }
+  window.location.replace("/pages/login.html");
 }
 
 // ─────────────────────────────────────────────
@@ -221,43 +233,145 @@ function extractMemoryFacts(text) {
 }
 
 // ─────────────────────────────────────────────
-// USER PROFILE
+// USER PROFILE & PFP
 // ─────────────────────────────────────────────
 
 async function loadUserProfile(uid) {
+  let username = currentUser?.displayName || currentUser?.email?.split("@")[0] || "Utente";
+  let pfpUrl   = null;
+
+  // 1. Cerca in Firestore: users/[UID] -> campo pfp
   try {
     const snap = await getDoc(userDocRef(uid));
-    const data = snap.exists() ? snap.data() : {};
-    const username = data.username || currentUser?.displayName || "Utente";
-    const pfpUrl   = data.pfp     || currentUser?.photoURL     || null;
-    console.log("📱 Profilo caricato da Firestore:", { uid, username, pfpUrl, hasUsername: !!data.username, hasPfp: !!data.pfp });
-    applyUserUI(username, pfpUrl);
-  } catch (e) {
-    console.error("❌ Errore profilo:", e);
-    applyUserUI(currentUser?.displayName || "Utente", null);
+    if (snap.exists()) {
+      const data = snap.data();
+      console.log("📄 Dati Firestore utente:", data);
+      if (data.username) username = data.username;
+      if (data.pfp) pfpUrl = data.pfp;
+      else if (data.photoURL) pfpUrl = data.photoURL;
+      else if (data.avatar) pfpUrl = data.avatar;
+      else if (data.url) pfpUrl = data.url;
+    }
+  } catch (err) {
+    console.warn("Firestore profilo:", err);
   }
+
+  // 1b. Cerca eventuale sottodocumento/collezione users/[UID]/pfp in Firestore
+  if (!pfpUrl) {
+    try {
+      const subSnap = await getDocs(collection(db, "users", uid, "pfp"));
+      if (!subSnap.empty) {
+        const subData = subSnap.docs[0].data();
+        pfpUrl = subData.url || subData.pfp || subData.link || null;
+      }
+    } catch (_) {}
+  }
+
+  // 2. Cerca in Firebase Realtime Database: users/[UID]/pfp
+  if (!pfpUrl) {
+    try {
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("RTDB timeout")), 1200)
+      );
+      const pfpSnap = await Promise.race([
+        get(ref(database, `users/${uid}/pfp`)),
+        timeoutPromise
+      ]);
+      if (pfpSnap && pfpSnap.exists()) {
+        const val = pfpSnap.val();
+        if (typeof val === "string") pfpUrl = val;
+        else if (val?.url) pfpUrl = val.url;
+        else if (val?.pfp) pfpUrl = val.pfp;
+      }
+    } catch (err) {
+      console.warn("RTDB profilo users/[UID]/pfp:", err);
+    }
+  }
+
+  // 3. Cerca in Firebase Storage: users/[UID]/pfp
+  if (!pfpUrl) {
+    try {
+      const { getStorage, ref: sRef, getDownloadURL } = await import("https://www.gstatic.com/firebasejs/10.7.1/firebase-storage.js");
+      const storage = getStorage(app);
+      pfpUrl = await getDownloadURL(sRef(storage, `users/${uid}/pfp`));
+    } catch (_) {
+      try {
+        const { getStorage, ref: sRef, getDownloadURL } = await import("https://www.gstatic.com/firebasejs/10.7.1/firebase-storage.js");
+        const storage = getStorage(app);
+        pfpUrl = await getDownloadURL(sRef(storage, `users/${uid}/pfp.png`));
+      } catch (_) {}
+    }
+  }
+
+  // 4. Fallback su Auth photoURL se presente
+  if (!pfpUrl && currentUser?.photoURL) {
+    pfpUrl = currentUser.photoURL;
+  }
+
+  // 5. Fallback su cache locale
+  if (!pfpUrl) {
+    try {
+      const cached = JSON.parse(localStorage.getItem(`mdev-profile:${uid}`) || "{}");
+      if (cached.pfp) pfpUrl = cached.pfp;
+      if (cached.username) username = cached.username;
+    } catch (_) {}
+  }
+
+  console.log("📱 PFP definitivo applicato:", { uid, username, pfpUrl });
+  if (pfpUrl) {
+    try { localStorage.setItem(`mdev-profile:${uid}`, JSON.stringify({ pfp: pfpUrl, username })); } catch (_) {}
+  }
+  applyUserUI(username, pfpUrl);
 }
 
 function applyUserUI(username, pfpUrl) {
+  currentUsername = username || "Utente";
+  currentUserPfpUrl = typeof pfpUrl === "string" ? pfpUrl.trim() : null;
+
   const greetEl = document.getElementById("hero-greeting");
   if (greetEl) greetEl.textContent = `Ciao, ${username}`;
 
   const nameEl = document.getElementById("user-name-sidebar");
   if (nameEl) nameEl.textContent = username;
 
-  const initial = username.charAt(0).toUpperCase();
+  const menuNameEl = document.getElementById("user-menu-name");
+  if (menuNameEl) menuNameEl.textContent = username;
 
-  ["user-pfp-sidebar", "user-pfp-topbar"].forEach(id => {
+  const menuEmailEl = document.getElementById("user-menu-email");
+  if (menuEmailEl) menuEmailEl.textContent = currentUser?.email || "";
+
+  ["user-pfp-sidebar", "user-pfp-topbar", "user-menu-pfp"].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
-    if (pfpUrl) {
-      el.innerHTML = `<img src="${pfpUrl}" alt="${username}"
-        style="width:100%;height:100%;object-fit:cover;border-radius:50%"
-        onerror="this.parentElement.textContent='${initial}'">`;
-    } else {
-      el.textContent = initial;
-    }
+    setProfileAvatar(el, currentUsername, currentUserPfpUrl);
   });
+
+  document.querySelectorAll(".user-message-avatar").forEach(el =>
+    setProfileAvatar(el, currentUsername, currentUserPfpUrl)
+  );
+}
+
+function setProfileAvatar(element, username, pfpUrl) {
+  const initial = (username || "U").charAt(0).toUpperCase();
+  element.innerHTML = "";
+  element.setAttribute("aria-label", username || "Utente");
+
+  if (!pfpUrl) {
+    element.textContent = initial;
+    return;
+  }
+
+  const img = document.createElement("img");
+  img.src = pfpUrl;
+  img.alt = username;
+  img.setAttribute("referrerpolicy", "no-referrer");
+  img.style.cssText = "width:100%;height:100%;min-width:100%;min-height:100%;object-fit:contain;object-position:center;border-radius:50%;display:block;";
+  img.onerror = () => {
+    console.warn(`PFP fallito caricamento da ${img.src}`);
+    element.innerHTML = "";
+    element.textContent = initial;
+  };
+  element.appendChild(img);
 }
 
 // ─────────────────────────────────────────────
@@ -499,6 +613,8 @@ function hideLoginOverlay() {
   }, wait);
 }
 
+const AI_AVATAR_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`;
+
 function appendMessage(role, text) {
   const container = document.getElementById("chat-container");
   if (!container) return null;
@@ -511,7 +627,8 @@ function appendMessage(role, text) {
   if (isAI) {
     const avatar = document.createElement("div");
     avatar.className   = "ai-avatar";
-    avatar.textContent = "🤖";
+    avatar.setAttribute("aria-label", "MatteDev AI");
+    avatar.innerHTML   = AI_AVATAR_SVG;
     wrapper.appendChild(avatar);
   }
 
@@ -525,6 +642,13 @@ function appendMessage(role, text) {
   }
 
   wrapper.appendChild(bubble);
+  if (!isAI) {
+    const avatar = document.createElement("div");
+    avatar.className = "user-message-avatar";
+    avatar.setAttribute("aria-label", currentUsername);
+    setProfileAvatar(avatar, currentUsername, currentUserPfpUrl);
+    wrapper.appendChild(avatar);
+  }
   container.appendChild(wrapper);
   scrollToBottom();
   return wrapper;
@@ -536,7 +660,7 @@ function showTyping() {
   const w = document.createElement("div");
   w.className = "msg-wrapper ai-wrapper";
   w.id = "__typing__";
-  w.innerHTML = `<div class="ai-avatar">🤖</div>
+  w.innerHTML = `<div class="ai-avatar" aria-label="MatteDev AI">${AI_AVATAR_SVG}</div>
     <div class="typing-indicator"><span></span><span></span><span></span></div>`;
   container.appendChild(w);
   scrollToBottom();
@@ -697,6 +821,51 @@ window.closeSettings = function () {
   document.getElementById("settings-modal")?.classList.remove("open");
 };
 
+window.openUserMenu = function (event) {
+  if (event) event.stopPropagation();
+  const menu = document.getElementById("user-menu-popover");
+  if (!menu) return;
+
+  const isOpen = menu.classList.contains("open");
+  if (isOpen) {
+    menu.classList.remove("open");
+    return;
+  }
+
+  const trigger = event?.currentTarget || document.getElementById("topbar-user-btn") || document.getElementById("user-btn");
+  if (trigger) {
+    const rect = trigger.getBoundingClientRect();
+    const isMobile = window.innerWidth <= 768;
+
+    if (trigger.id === "user-btn" && !isMobile) {
+      menu.style.left = `${rect.left + 8}px`;
+      menu.style.bottom = `${window.innerHeight - rect.top + 8}px`;
+      menu.style.top = "auto";
+      menu.style.right = "auto";
+    } else {
+      menu.style.top = `${rect.bottom + 8}px`;
+      menu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+      menu.style.left = "auto";
+      menu.style.bottom = "auto";
+    }
+  }
+
+  menu.classList.add("open");
+};
+
+window.closeUserMenu = function () {
+  document.getElementById("user-menu-popover")?.classList.remove("open");
+};
+
+document.addEventListener("click", (e) => {
+  const menu = document.getElementById("user-menu-popover");
+  if (menu && menu.classList.contains("open")) {
+    if (!menu.contains(e.target)) {
+      window.closeUserMenu();
+    }
+  }
+});
+
 window.saveSettings = async function () {
   if (!currentUser) return;
   const aiStyle    = document.getElementById("ai-style")?.value    || "normal";
@@ -771,14 +940,33 @@ onAuthStateChanged(auth, async user => {
 
   console.log("✅ Utente loggato:", { uid: user.uid, email: user.email, displayName: user.displayName, photoURL: user.photoURL });
 
-  currentUser = user;
+  try {
+    currentUser = user;
 
-  await ensureAiDocuments(user.uid);
-  await Promise.all([
-    loadUserMemory(user.uid),
-    loadUserProfile(user.uid)
-  ]);
-  await loadChats();
-  showHero();
-  hideLoginOverlay();
+    await Promise.allSettled([
+      ensureAiDocuments(user.uid),
+      loadUserMemory(user.uid),
+      loadUserProfile(user.uid),
+      loadChats()
+    ]);
+
+    try {
+      const snap = await getDocs(query(chatsColRef(user.uid), orderBy("updatedAt", "desc"), limit(1)));
+      if (!snap.empty) {
+        activeChatId = snap.docs[0].id;
+        await loadChatMessages(activeChatId);
+        await loadChats();
+        return;
+      }
+    } catch (e) {
+      console.warn("Nessuna chat recente trovata:", e);
+    }
+
+    showHero();
+  } catch (err) {
+    console.error("Errore durante l'inizializzazione utente:", err);
+    showHero();
+  } finally {
+    hideLoginOverlay();
+  }
 });

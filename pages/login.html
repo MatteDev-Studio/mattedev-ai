@@ -1,34 +1,42 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Login</title>
-
-<link rel="stylesheet" href="../media/index.css">
-
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Login - MatteDev AI</title>
+  <link rel="stylesheet" href="../media/fonts.css">
+  <link rel="stylesheet" href="../media/index.css">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#212121">
 </head>
 <body class="login-page">
 
 <div class="login-container">
-<div class="login-box">
+  <div class="login-box">
+    <h2>Accedi</h2>
+    <p class="login-subtitle">Accedi al tuo account MatteDev per continuare.</p>
 
-<h2>Login</h2>
-<p class="login-subtitle">Accedi al tuo account MatteDev per continuare.</p>
+    <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button onclick="login()">Accedi</button>
+    <a class="register-link" href="https://account.mattedev.com/login.html#registrazione" target="_blank" rel="noopener">Non hai un account? Registrati ora!</a>
 
-<input id="email" type="email" placeholder="Email">
-<input id="password" type="password" placeholder="Password">
-<button onclick="login()">Login</button>
-<a class="register-link" href="https://account.mattedev.com/login.html#registrazione">Non hai un account? Registrati ora!</a>
-
-<div class="privacy-notice">
-  <p>Registrandoti o accedendo, accetti i nostri <a href="https://privacy.mattedev.com">Termini di Servizio e Privacy Policy</a></p>
+    <div class="privacy-notice">
+      <p>Accedendo, accetti i nostri <a href="https://privacy.mattedev.com" target="_blank" rel="noopener">Termini di Servizio e Privacy Policy</a></p>
+    </div>
+  </div>
 </div>
 
-</div>
-</div>
-
+<script>
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "Enter") {
+      if (typeof window.login === "function") window.login();
+    }
+  });
+</script>
 <script type="module" src="../media/login.js"></script>
- 
 </body>
 </html>
